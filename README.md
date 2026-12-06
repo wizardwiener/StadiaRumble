@@ -6,7 +6,6 @@
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-2EA44F?style=flat-square)](./LICENSE)
 
 > **Language:** English | [Українська](./README.uk.md) | [Русский](./README.ru.md)
-<img width="1249" height="782" alt="image" src="https://github.com/user-attachments/assets/e11cc885-8b38-49bb-9736-75bb2b1ac34f" />
 
 Windows 10/11 x64 **UMDF2 HID minidriver** and companion control studio (**Stadia Rumble Studio**) for the **Google Stadia Controller** over **Bluetooth LE** and **USB**. It exposes the controller to games as a standard **Xbox Wireless Controller (XInput)** with full dual-motor vibration support, persistent driver-level profiles (`0xE2`), autonomous driver macros (`0xE3`), and real-time BLE/rumble telemetry (`0xE1`).
 
@@ -111,4 +110,4 @@ Set-ExecutionPolicy -Scope Process Bypass
 - **Controller not visible in Studio:** Make sure Bluetooth is enabled, reconnect the gamepad, check the XInput slot selector (`#1–#4`), or run `.\driver\status.ps1`.
 - **`Driver Settings (0xE2)` or `0xE3` unavailable:** An older version of `winstadia.dll` is active in the Windows Driver Store. Re-run `install.bat` as administrator to rebuild and update the driver package.
 - **No rumble in games:** Verify `Strong/Weak Gain %` are above `0%` on the **Motors** tab, test **Pulse 1.5s** in Studio, and ensure vibration is enabled in the game's settings.
--  **Double input / cursor skipping items in game menus (Steam):** Disable **Xbox Extended Feature Support Driver** in Steam (**Steam → Settings → Controller**). Leaving it enabled alongside `winstadia.dll` causes Steam and XInput to register two presses at once. (If an individual game still doubles input, set its **Controller → Override** to **Disable Steam Input**.)
+- **Double input / cursor skipping items in game menus (Steam):** Disable **Xbox Extended Feature Support Driver** in Steam (**Steam → Settings → Controller**). Leaving it enabled alongside `winstadia.dll` causes Steam and XInput to register two presses at once. (If an individual game still doubles input, set its **Controller → Override** to **Disable Steam Input**.)
