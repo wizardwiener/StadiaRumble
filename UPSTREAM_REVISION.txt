@@ -1,0 +1,14 @@
+Stadia Rumble — Windows 10/11 UMDF2 Driver & Studio Companion
+Release: 1.2.6 (GitHub-Ready)
+Upstream Base: https://github.com/aisk/WinStadia (GPL-3.0)
+Verified OS Builds: Windows 11/10 x64 19041–26300+ (24H2 / 26H2)
+
+Key Additions Over Upstream & v1.2.6 Hardening:
+- BLE GATT vtable hardening (driver/private-gatt.cpp): dynamic OS build check via RtlGetVersion, registry slot overrides (HKLM\...\winstadia\Parameters\GattSlots via advapi32.lib), VirtualQuery memory/execute validation, and __try/__except SEH fault isolation (0xE1[46] diagnostic byte) preventing WUDFHost.exe crashes on Windows updates
+- PnP Surprise Removal teardown (driver/stadia.c): immediate timer/worker abort and neutral keyboard/consumer control flush on abrupt USB/BLE disconnect
+- Dedicated UMDF2 rumble thread with BLE pacing (0xE2) & non-blocking 3-reader HID input queue
+- Feature Report 0xE1 telemetry (BLE write latency ms, write/fail counters, GATT SEH fault status 0xE1[46], Windows BLE Battery fallback)
+- Feature Report 0xE2 persistent driver profile (Strong/Weak gain %, stick/trigger deadzones, Hair-Trigger, swap/invert, BLE cadence, hardware Assistant+button Turbo 5-25 Hz)
+- Feature Report 0xE3 + native HID Keyboard (0x05) & Consumer Control (0x06) Top-Level Collections inside winstadia.dll for autonomous Assistant, Capture, Assistant+D-Pad media/volume, and Custom Hotkey macros persisted in PnP registry (StadiaMacroSettings), with automatic SendInput fallback in StadiaRumbleApp.cs on Windows 10 when Col02/Col03 fail to start (plus raw USB 0x03 fallback)
+- Hardened LocalWebStudioHost & Stadia Rumble Studio (app/StadiaRumbleApp.cs + app/build-app.ps1): loopback 127.0.0.1 Host + X-Stadia-Token enforcement, Auto/Pinned XInput slot selector (#1-#4), in-app Browser selector, 4-language UI (UK/EN/DE/RU), and UTF-8 /codepage:65001 compilation
+- GitHub Actions release packaging workflow (.github/workflows/release.yml)

@@ -1,0 +1,57 @@
+﻿name: CI Checks
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Syntax check & lint
+        run: npm run lint
+
+      - name: Verify C# 5 delimiter balance & forbidden patterns
+        run: |
+          node -e "
+            const fs = require('fs');
+            const cs = fs.readFileSync('app/StadiaRumbleApp.cs', 'utf8');
+            let b=0,p=0,k=0,i=0;
+            while(i<cs.length){
+              const c=cs[i],n=cs[i+1];
+              if(c==='/'&&n==='/'){while(i<cs.length&&cs[i]!=='\n')i++;continue;}
+              if(c==='/'&&n==='*'){i+=2;while(i<cs.length&&!(cs[i]==='*'&&cs[i+1]==='/'))i++;i+=2;continue;}
+              if(c==='@'&&n==='\"'){i+=2;while(i<cs.length){if(cs[i]==='\"'&&cs[i+1]==='\"'){i+=2;continue;}if(cs[i]==='\"'){i++;break;}i++;}continue;}
+              if(c==='\"'){i++;while(i<cs.length){if(cs[i]==='\\\\'){i+=2;continue;}if(cs[i]==='\"'){i++;break;}i++;}continue;}
+              if(c===\"'\"){i++;while(i<cs.length){if(cs[i]==='\\\\'){i+=2;continue;}if(cs[i]===\"'\"){i++;break;}i++;}continue;}
+              if(c==='{')b++;else if(c==='}')b--;else if(c==='(')p++;else if(c===')')p--;else if(c==='[')k++;else if(c===']')k--;
+              i++;
+            }
+            if(b!==0||p!==0||k!==0){console.error('Unbalanced:',b,p,k);process.exit(1);}
+            if(cs.includes('TrySetWinRtBluetoothRadioState(false')){console.error('Global radio off must remain removed');process.exit(1);}
+            if(cs.includes('BuildCmdEnableNodeList')){console.error('Unsafe cmd.exe enable helper must remain removed');process.exit(1);}
+            console.log('C# 5 static checks passed.');
+          "
+
+      - name: Run smoke & archive integrity tests
+        run: |
+          node server.js &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/api/health >/dev/null; then break; fi
+            sleep 0.5
+          done
+          npm test

@@ -1,0 +1,208 @@
+name: Release Cloud Build
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release Tag Name (e.g. v1.2.6)'
+        required: false
+        default: 'v1.2.6'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Stage Embedded Sources & Archive Assets
+        shell: powershell
+        run: |
+          $stageScript = Join-Path $env:TEMP 'stadia-stage-sources.cjs'
+          $js = @'
+          const fs = require('fs');
+          const path = require('path');
+          const assetsDir = path.join('app', 'web', 'assets');
+          const jsFile = fs.readdirSync(assetsDir).find((f) => f.endsWith('.js'));
+          if (!jsFile) throw new Error('Web bundle JS not found in app/web/assets');
+          const code = fs.readFileSync(path.join(assetsDir, jsFile), 'utf8');
+          let start = code.indexOf('Ne=[{"path":');
+          if (start < 0) start = code.indexOf('Ne=[{path:');
+          const end = code.indexOf('}]' + ',Pe=', start);
+          if (start < 0 || end < 0) throw new Error('Embedded source table (Ne) not found in ' + jsFile);
+          const entries = JSON.parse(code.slice(start + 3, end + 2));
+          const root = path.resolve('.');
+          let count = 0;
+          for (const item of entries) {
+            if (!item || typeof item.path !== 'string' || typeof item.content !== 'string') continue;
+            if (item.path.startsWith('.github/')) continue;
+            const target = path.resolve(root, item.path);
+            if (!target.startsWith(root + path.sep)) continue;
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            fs.writeFileSync(target, item.content, 'utf8');
+            count++;
+          }
+          console.log('Staged ' + count + ' embedded source files.');
+          '@
+          Set-Content -Path $stageScript -Value $js -Encoding UTF8
+          try {
+            node $stageScript
+            if ($LASTEXITCODE -ne 0) {
+              throw "Embedded source extraction failed with exit code $LASTEXITCODE"
+            }
+          } finally {
+            Remove-Item $stageScript -Force -ErrorAction SilentlyContinue
+          }
+          if (Test-Path .\archive-assets) {
+            Copy-Item .\archive-assets\* .\ -Force -Recurse
+          }
+          foreach ($req in @('driver\build.ps1', 'driver\install.ps1', 'driver\status.ps1', 'app\build-app.ps1', 'app\StadiaRumbleApp.cs')) {
+            if (-not (Test-Path $req)) {
+              throw "Required build input missing after staging: $req"
+            }
+          }
+
+      - name: Build Driver Package (winstadia.dll)
+        shell: powershell
+        run: |
+          Write-Host "Compiling UMDF2 driver package..."
+          & .\driver\build.ps1
+          if ($LASTEXITCODE -ne 0) {
+            throw "Driver compilation failed with exit code $LASTEXITCODE"
+          }
+          New-Item -ItemType Directory -Force .\driver\pkg | Out-Null
+          Copy-Item .\driver\out\pkg\* .\driver\pkg\ -Force -Recurse
+          Write-Host "Driver artifacts successfully staged in driver\pkg:"
+          Get-ChildItem .\driver\pkg
+
+      - name: Build Companion App (StadiaRumble.exe)
+        shell: powershell
+        run: |
+          Write-Host "Compiling StadiaRumble.exe with C# compiler..."
+          & .\app\build-app.ps1
+          if ($LASTEXITCODE -ne 0) {
+            throw "Application compilation failed with exit code $LASTEXITCODE"
+          }
+          Write-Host "App artifacts successfully generated in app\publish:"
+          Get-ChildItem .\app\publish
+
+      - name: Package Release Archive
+        id: package
+        shell: powershell
+        run: |
+          $rawTag = if ("${{ github.ref_name }}" -match '^v?[0-9]') { "${{ github.ref_name }}" } else { "${{ github.event.inputs.tag_name }}" }
+          if (-not $rawTag) { $rawTag = "v1.2.6" }
+          $normTag = if ($rawTag -match '^v') { $rawTag } else { "v$rawTag" }
+          $zipName = "StadiaRumble-$normTag-win-x64.zip"
+          $stagingDir = "StadiaRumble-$normTag-win-x64"
+
+          New-Item -ItemType Directory -Force $stagingDir | Out-Null
+          New-Item -ItemType Directory -Force "$stagingDir\driver\pkg" | Out-Null
+          New-Item -ItemType Directory -Force "$stagingDir\app\publish" | Out-Null
+          New-Item -ItemType Directory -Force "$stagingDir\app\web" | Out-Null
+
+          # Root scripts, docs, notices, and licenses
+          Copy-Item .\*.bat $stagingDir\ -Force
+          Copy-Item .\*.md $stagingDir\ -Force
+          Copy-Item .\verify-integrity.ps1 $stagingDir\ -Force -ErrorAction SilentlyContinue
+          Copy-Item .\LICENSE $stagingDir\ -Force -ErrorAction SilentlyContinue
+          Copy-Item .\UPSTREAM_REVISION.txt $stagingDir\ -Force -ErrorAction SilentlyContinue
+          if (Test-Path .\docs) {
+            Copy-Item .\docs "$stagingDir\docs" -Force -Recurse
+          }
+
+          # Driver prebuilt package and scripts
+          Copy-Item .\driver\pkg\* "$stagingDir\driver\pkg\" -Force
+          Copy-Item .\driver\install.ps1 "$stagingDir\driver\" -Force
+          if (Test-Path .\driver\clean-uninstall.ps1) {
+            Copy-Item .\driver\clean-uninstall.ps1 "$stagingDir\driver\" -Force
+          }
+          Copy-Item .\driver\status.ps1 "$stagingDir\driver\" -Force
+
+          # Application prebuilt exe and web assets
+          Copy-Item .\app\publish\* "$stagingDir\app\publish\" -Force
+          Copy-Item .\app\web\* "$stagingDir\app\web\" -Force -Recurse
+          $stagedHtml = Join-Path $stagingDir 'app\web\index.html'
+          if (Test-Path $stagedHtml) {
+            $html = Get-Content -Path $stagedHtml -Raw -Encoding UTF8
+            if ($html -notmatch '__STADIA_LOCAL_APP__') {
+              $html = $html -replace '</head>', '<style>#studio-download-archive-btn,[data-download-archive]{display:none!important;}</style><script>window.__STADIA_LOCAL_APP__=true;</script></head>'
+              [System.IO.File]::WriteAllText($stagedHtml, $html, (New-Object System.Text.UTF8Encoding($false)))
+            }
+          }
+
+          # Generate per-file SHA256SUMS.txt inside release package
+          $rootFull = (Resolve-Path $stagingDir).Path.TrimEnd('\') + '\'
+          $sumLines = Get-ChildItem -Path $stagingDir -Recurse -File |
+            Where-Object { $_.Name -ne 'SHA256SUMS.txt' } |
+            Sort-Object FullName |
+            ForEach-Object {
+              $rel = $_.FullName.Substring($rootFull.Length).Replace('\', '/')
+              $h = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$h  $rel"
+            }
+          [System.IO.File]::WriteAllLines((Join-Path $stagingDir 'SHA256SUMS.txt'), $sumLines, (New-Object System.Text.UTF8Encoding($false)))
+
+          # Compress to standard release archive
+          Compress-Archive -Path "$stagingDir\*" -DestinationPath $zipName -Force
+          $sha256 = (Get-FileHash -Path $zipName -Algorithm SHA256).Hash
+          Set-Content -Path "$zipName.sha256" -Value "$sha256  $zipName" -Encoding ASCII
+
+          Write-Host "Release package created: $zipName (SHA256: $sha256)"
+          "ZIP_NAME=$zipName" >> $env:GITHUB_OUTPUT
+          "ZIP_PATH=$zipName" >> $env:GITHUB_OUTPUT
+          "SHA_PATH=$zipName.sha256" >> $env:GITHUB_OUTPUT
+
+      - name: Smoke Test Staged Release Archive
+        shell: powershell
+        run: |
+          $zipPath = "${{ steps.package.outputs.ZIP_PATH }}"
+          $verifyDir = "$env:TEMP\StadiaRumble-SmokeTest"
+          if (Test-Path $verifyDir) { Remove-Item $verifyDir -Recurse -Force }
+          Expand-Archive -Path $zipPath -DestinationPath $verifyDir -Force
+          $required = @(
+            'install.bat',
+            'manage.bat',
+            'StadiaRumble.bat',
+            'uninstall.bat',
+            'driver\install.ps1',
+            'driver\status.ps1',
+            'driver\pkg\winstadia.dll',
+            'driver\pkg\winstadia.inf',
+            'app\publish\StadiaRumble.exe',
+            'app\web\index.html'
+          )
+          foreach ($rel in $required) {
+            if (-not (Test-Path (Join-Path $verifyDir $rel))) {
+              throw "Release ZIP smoke check failed: missing required artifact $rel"
+            }
+          }
+          foreach ($bat in @('install.bat', 'manage.bat', 'StadiaRumble.bat')) {
+            $content = Get-Content (Join-Path $verifyDir $bat) -Raw
+            if ($content -notmatch 'if exist .*build-app\.ps1') {
+              throw "Release ZIP smoke check failed: $bat must guard build-app.ps1 for binary releases"
+            }
+          }
+          Write-Host "Smoke test passed: all prebuilt artifacts present and launchers support binary-only packages."
+
+      - name: Upload Release Artifacts
+        uses: softprops/action-gh-release@v2
+        if: github.event_name == 'release'
+        with:
+          files: |
+            ${{ steps.package.outputs.ZIP_PATH }}
+            ${{ steps.package.outputs.SHA_PATH }}
+          generate_release_notes: false
