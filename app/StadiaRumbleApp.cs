@@ -11250,7 +11250,7 @@ foreach ($d in ($devs | Select-Object -Unique InstanceId)) {
                         {
                             break;
                         }
-                        if (pinged && ((now - Interlocked.Read(ref session.LastClientTicks)) * 1000.0 / freq) >= 1800.0)
+                        if (pinged && ((now - Interlocked.Read(ref session.LastClientTicks)) * 1000.0 / freq) >= 15000.0)
                         {
                             break;
                         }
@@ -11670,7 +11670,7 @@ foreach ($d in ($devs | Select-Object -Unique InstanceId)) {
                 : string.Format(CultureInfo.InvariantCulture, "{0}?token={1}", prefix, token);
 
             string launchArgs = string.Format(CultureInfo.InvariantCulture,
-                "--app=\"{0}\" --user-data-dir=\"{1}\" --window-size=1360,880 --new-window --no-first-run --no-default-browser-check{2}",
+                "--app=\"{0}\" --user-data-dir=\"{1}\" --window-size=1360,880 --new-window --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --proxy-bypass-list=\"<-loopback>;127.0.0.1;localhost\"{2}",
                 startUrl,
                 profileDir,
                 string.Equals(browserSlug, "edge", StringComparison.OrdinalIgnoreCase) ? " --disable-features=msEdgeSidebarV2" : "");
